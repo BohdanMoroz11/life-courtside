@@ -77,7 +77,7 @@ export function HomePage({ playerId, teamId }: { playerId?: string; teamId?: str
       <header className="flex shrink-0 items-baseline gap-4 px-3 pb-2 pt-3 sm:px-4">
         <span className="font-display text-2xl font-extrabold tracking-wide">Courtside</span>
         {g && <span className="truncate text-sm text-mute">{dayLabel(g.date)}, US time. All times are yours.</span>}
-        {!inHub && <a href={HUB_URL} className="ml-auto shrink-0 text-sm text-mute hover:text-ink">All apps</a>}
+        {!inHub && <a href={HUB_URL} className="ml-auto shrink-0 text-sm text-mute hover:text-ink">Open hub</a>}
       </header>
       <main ref={ref} className="grid min-h-0 flex-1 gap-3 px-3 pb-3 sm:px-4" style={{ gridTemplateColumns: WIDTHS[cols] }}>
         {own.map((k) => (
