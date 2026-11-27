@@ -52,7 +52,7 @@ export const GLOSSARY: Record<string, Entry> = {
   rank: { title: "League rank", body: "Out of 30 teams, 1st is best. Green is top 5, red is bottom 5." },
 
   // Home page
-  watch: { title: "Watch score", body: "Our own 0-100 guess at how fun a game will be, made from four things:\nClose game (35): the betting line. A small spread means a tight game is expected.\nTeam quality (30): ESPN's team strength for both teams.\nStar power (25): famous or high-scoring players who are actually playing.\nStory (10): rivalries, winning streaks, a fight for the top of the standings, a high-scoring forecast.\n\nNot an official number." },
+  watch: { title: "Watch score", body: "Our own 0-100 guess at how fun a game will be, made from four things:\nClose game (35): the betting line. A small spread means a tight game is expected.\nTeam quality (30): ESPN's team strength for both teams.\nStar power (25): famous or high-scoring players who are actually playing (a bit less if a team also played the night before).\nStory (10): rivalries, winning streaks, a fight for the top of the standings, a high-scoring forecast.\n\nNot an official number." },
   seed: { title: "Position", body: "Place in the conference, by win percentage. Top 6 go straight to the playoffs, 7-10 play a mini-tournament (the play-in) for the last two spots, 11-15 are out. The season is long (82 games), so early positions move a lot." },
   winLoss: { title: "Wins-losses", body: "There are no draws in basketball (ties go to 5-minute overtime). Teams are ranked by win percentage, not points." },
   gb: { title: "Games behind", body: "How far behind the conference leader. 1 game behind = one more win and one fewer loss would make them level. \"-\" is the leader." },
@@ -71,6 +71,9 @@ export const GLOSSARY: Record<string, Entry> = {
   streak: { title: "Streak", body: "Wins (W) or losses (L) in a row. W5 = won the last 5 games. A team on a streak is in form, or in trouble." },
   injuryStatus: { title: "Injury report", body: "Teams must report who might miss a game. Out = won't play. Day-to-day or questionable = a coin flip, usually decided shortly before tip-off." },
   nbaCup: { title: "NBA Cup", body: "A tournament inside the regular season, in November and December (since 2023). Group games also count as normal league games; the top teams play a knockout round in December for the trophy and prize money." },
+  backToBack: { title: "Back-to-back", body: "Playing on two nights in a row. On the second night teams often rest their stars or play tired, so the game tends to be less sharp." },
+  timeBand: { title: "Tip-off in your time", body: "Before midnight: games you can watch at a normal hour (mostly US afternoon games on weekends). Midnight to 2:00: a late night. After 2:00: the middle of the night. A game after midnight still belongs to the evening before, the US date." },
+  forecast: { title: "Forecast", body: "This game is a few days away. Injuries, form and the betting line can still change, so the score is a rough early guess." },
   series: { title: "Season series", body: "Head-to-head wins between these two teams this regular season. They usually meet 2 to 4 times." },
 };
 

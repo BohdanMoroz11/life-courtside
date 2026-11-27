@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type {
-  GameCard, GameDetail, LeaderCategory, NewsItem, PlayerDetail, ResultCard, Standings, StatLine, TeamDetail, Tier, WatchGuide,
+  GameCard, GameDetail, LeaderCategory, NewsItem, PlayerDetail, ResultCard, Schedule, Standings, StatLine, TeamDetail, Tier, WatchGuide,
 } from "../../shared/types";
 
 // ---------- data ----------
@@ -22,14 +22,25 @@ export const useGames = () =>
     refetchInterval: 30_000,
   });
 
-// Home page. Pre-game facts move slowly; scores come from useGames.
-export const useWatch = (date?: string) =>
-  useQuery({
-    queryKey: ["watch", date],
-    queryFn: () => get<Record<string, WatchGuide>>(`/api/watch?date=${date!.replaceAll("-", "")}`),
-    enabled: !!date,
-    refetchInterval: 5 * 60_000,
-  });
+// Home page. Pre-game facts move slowly (even more so for later nights); scores come from useGames.
+const watchQuery = (date: string, later = false) => ({
+  queryKey: ["watch", date],
+  queryFn: () => get<Record<string, WatchGuide>>(`/api/watch?date=${date.replaceAll("-", "")}`),
+  refetchInterval: (later ? 30 : 5) * 60_000,
+});
+
+export const useWatch = (date?: string) => useQuery({ ...watchQuery(date ?? ""), enabled: !!date });
+
+export const useSchedule = () =>
+  useQuery({ queryKey: ["schedule"], queryFn: () => get<Schedule>("/api/schedule"), refetchInterval: 10 * 60_000 });
+
+/** Watch scores for several nights, keyed by date. Shares the cache with useWatch. */
+export function useWatchDays(dates: string[], today?: string, enabled = true) {
+  const qs = useQueries({ queries: dates.map((d) => ({ ...watchQuery(d, d !== today), enabled })) });
+  const byDate: Record<string, Record<string, WatchGuide> | undefined> = {};
+  dates.forEach((d, i) => (byDate[d] = qs[i].data));
+  return { byDate, pending: qs.filter((q) => !q.data && !q.error).length };
+}
 
 export const useResults = () =>
   useQuery({ queryKey: ["results"], queryFn: () => get<{ days: { date: string; games: ResultCard[] }[] }>("/api/results"), refetchInterval: 10 * 60_000 });
@@ -112,6 +123,25 @@ export const one = (n?: number) => (n === undefined ? "–" : n.toFixed(1));
 export function tipTime(iso: string) {
   return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
+
+/** "Sat 28 Nov" */
+export function shortDay(ymd: string) {
+  return new Date(`${ymd}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+
+/** Days between two "2026-11-27" dates. */
+export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
+
+/**
+ * When a game starts in your time: "early" before midnight (the ones you can actually watch),
+ * "late" midnight to 2:00, "deep" after that (still shown, dimmed).
+ */
+export type Band = "early" | "late" | "deep";
+export function timeBand(iso: string): Band {
+  const h = new Date(iso).getHours();
+  return h >= 6 ? "early" : h < 2 ? "late" : "deep";
+}
+export const BAND_LABEL: Record<Band, string> = { early: "Before midnight", late: "Midnight to 2:00", deep: "After 2:00" };
 
 export function dayLabel(ymd: string) {
   return new Date(`${ymd}T12:00:00`).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });

@@ -1,11 +1,18 @@
 // Data for the home page: what to watch tonight, last night's results, standings, league leaders, news.
 import { espn, mapLimit, TTL } from "./espn.ts";
-import { cardFromCompetition, honorsSummary, honorsWeight, newsItems, num, seasonLabel, teamRef } from "./data.ts";
+import { cardFromCompetition, getGames, honorsSummary, honorsWeight, newsItems, num, seasonLabel, teamRef } from "./data.ts";
 import { scoreGame, type SideIn, type StarIn } from "./watch.ts";
 import lore from "../data/lore.json" with { type: "json" };
-import type { LeaderCategory, Lore, NewsItem, ResultCard, StandingRow, Standings, TeamRef, WatchGuide } from "../shared/types.ts";
+import type { LeaderCategory, Lore, NewsItem, ResultCard, Schedule, StandingRow, Standings, TeamRef, WatchGuide } from "../shared/types.ts";
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10).replaceAll("-", "");
+/** "2026-11-27" plus n days, as ESPN's "20261128". */
+const addDays = (day: string, n: number) => {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return ymd(d);
+};
+const dashed = (compact: string) => compact.replace(/(\d{4})(\d\d)(\d\d)/, "$1-$2-$3");
 
 async function seasonYear(): Promise<number> {
   const sb = await espn.scoreboard();
@@ -59,7 +66,9 @@ function averages(ov: any): { ppg: number; line?: string } {
  * Players a fan would tune in for: ESPN's top-rated player and top scorer on the team, plus anyone
  * on the injury report (an injured star isn't among the leaders, but his absence is the story).
  */
-async function starsOf(competitor: any, injured: { id: string; name: string; headshot?: string; status: string }[]): Promise<StarIn[]> {
+type Injured = { id: string; name: string; headshot?: string; status: string; back?: string };
+
+async function starsOf(competitor: any, injured: Injured[]): Promise<StarIn[]> {
   const lead = (n: string) => competitor.leaders?.find((l: any) => l.name === n)?.leaders?.[0]?.athlete;
   const cands = [lead("rating"), lead("pointsPerGame")]
     .filter(Boolean)
@@ -77,6 +86,7 @@ async function starsOf(competitor: any, injured: { id: string; name: string; hea
         honors: honorsSummary(ov?.awards),
         line,
         status: injured.find((x) => x.id === c.id)?.status,
+        back: injured.find((x) => x.id === c.id)?.back,
         ppg,
         honorWeight: honorsWeight(ov?.awards),
       };
@@ -85,9 +95,18 @@ async function starsOf(competitor: any, injured: { id: string; name: string; hea
 }
 
 export async function getWatch(date?: string): Promise<Record<string, WatchGuide>> {
-  const sb = await espn.scoreboard(date);
-  const year: number = sb.season?.year ?? (await seasonYear());
-  const [bpi, standings] = await Promise.all([powerIndex(year), espn.standings().catch(() => null)]);
+  const [sb, today] = await Promise.all([espn.scoreboard(date), espn.scoreboard()]);
+  const todayDay: string = today.day?.date;
+  const day: string = sb.day?.date ?? (date ? dashed(date) : todayDay);
+  const daysAway = Math.max(0, Math.round((Date.parse(day) - Date.parse(todayDay)) / 86_400_000));
+  const year: number = sb.season?.year ?? today.season?.year ?? (await seasonYear());
+  const [bpi, standings, prev] = await Promise.all([
+    powerIndex(year),
+    espn.standings().catch(() => null),
+    espn.scoreboard(addDays(day, -1)).catch(() => null),
+  ]);
+  // Teams that also play the night before: the second night of a back-to-back.
+  const playedBefore = new Set<string>((prev?.events ?? []).flatMap((e: any) => e.competitions[0].competitors.map((c: any) => String(c.team.id))));
   const seeds = new Map<string, { seed: number; conference: string; gp: number }>();
   for (const conf of standings?.children ?? []) {
     for (const e of conf.standings.entries) {
@@ -99,12 +118,20 @@ export async function getWatch(date?: string): Promise<Record<string, WatchGuide
   const out: Record<string, WatchGuide> = {};
   await mapLimit(sb.events ?? [], 4, async (e: any) => {
     const comp = e.competitions[0];
-    // Pre-game facts (odds, injuries, form) change slowly; no need for the live cache here.
-    const s = await espn.summary(e.id, TTL.short).catch(() => null);
-    const injuredOf = (teamId: string) =>
-      (s?.injuries?.find((t: any) => String(t.team.id) === teamId)?.injuries ?? []).map((i: any) => ({
-        id: String(i.athlete?.id), name: i.athlete?.displayName, headshot: i.athlete?.headshot?.href, status: i.status,
-      }));
+    // Pre-game facts (odds, injuries, form) change slowly; no need for the live cache here, even less for later days.
+    const s = await espn.summary(e.id, daysAway ? TTL.medium : TTL.short).catch(() => null);
+    const injuredOf = (teamId: string): Injured[] =>
+      (s?.injuries?.find((t: any) => String(t.team.id) === teamId)?.injuries ?? []).map((i: any) => {
+        // Out today but expected back by game day: for a game days away, count him in.
+        const ret: string | undefined = i.details?.returnDate;
+        const back = daysAway && /out/i.test(i.status) && ret && ret <= day
+          ? new Date(`${ret}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+          : undefined;
+        return {
+          id: String(i.athlete?.id), name: i.athlete?.displayName, headshot: i.athlete?.headshot?.href,
+          status: back ? `Expected back ${back}` : i.status, back,
+        };
+      });
     const five = new Map<string, any[]>((s?.lastFiveGames ?? []).map((t: any) => [String(t.team.id), t.events]));
 
     const side = async (homeAway: string): Promise<SideIn> => {
@@ -120,6 +147,7 @@ export async function getWatch(date?: string): Promise<Record<string, WatchGuide
         seed: seed?.seed,
         conference: seed?.conference,
         gamesPlayed: seed?.gp ?? 0,
+        backToBack: playedBefore.has(id),
         stars: await starsOf(c, injuredOf(id)),
       };
     };
@@ -139,9 +167,25 @@ export async function getWatch(date?: string): Promise<Record<string, WatchGuide
       homeWinPct: pred !== undefined ? num(pred) : undefined,
       rivals: rivalsOf(away.abbr).includes(home.abbr) || rivalsOf(home.abbr).includes(away.abbr),
       note: comp.notes?.[0]?.headline,
+      daysAway,
     });
   });
   return out;
+}
+
+// ---------- the week ahead ----------
+
+/** Games for the next 7 nights (ESPN's US dates), tonight first. Watch scores come per night from getWatch. */
+export async function getSchedule(): Promise<Schedule> {
+  const today = (await espn.scoreboard()).day?.date as string;
+  const days = await Promise.all(
+    Array.from({ length: 7 }, async (_, i) => {
+      const date = dashed(addDays(today, i));
+      const { games } = await getGames(addDays(today, i)).catch(() => ({ games: [] }));
+      return { date, games };
+    }),
+  );
+  return { today, days };
 }
 
 // ---------- recent results ----------

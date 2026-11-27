@@ -6,6 +6,7 @@ import type { WatchGuide, WatchReason, WatchStar } from "../shared/types.ts";
 export interface StarIn extends WatchStar {
   ppg: number;
   honorWeight: number; // see honorsWeight() in data.ts
+  back?: string; // out right now, but ESPN expects him back before this game ("Nov 29")
 }
 
 export interface SideIn {
@@ -17,6 +18,7 @@ export interface SideIn {
   seed?: number;
   conference?: string; // "West"
   gamesPlayed: number;
+  backToBack: boolean; // also played the night before
   stars: StarIn[];
 }
 
@@ -29,11 +31,12 @@ export interface GameIn {
   homeWinPct?: number; // ESPN predictor, 0..100
   rivals: boolean;
   note?: string;
+  daysAway: number; // 0 = tonight. Today's injuries and form say less about a game days away.
 }
 
 const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
 const ord = (n: number) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
-const out = (s: StarIn) => !!s.status && /out|suspen/i.test(s.status);
+const out = (s: StarIn) => !s.back && !!s.status && /out|suspen/i.test(s.status);
 
 /** 0..1: how much of a draw a player is. Honors say "famous", points say "fun to watch right now". */
 export function starPower(s: StarIn) {
@@ -77,10 +80,11 @@ export function scoreGame(g: GameIn): WatchGuide {
   }
 
   // Stars (25): the best available player per team, plus a bit for a second star.
+  // On the second night of a back-to-back, teams often rest their stars.
   const avail = (side: SideIn) => side.stars.filter((s) => !out(s)).map(starPower).sort((x, y) => y - x);
   const teamStars = (side: SideIn) => {
     const p = avail(side);
-    return (p[0] ?? 0) + 0.35 * (p[1] ?? 0);
+    return ((p[0] ?? 0) + 0.35 * (p[1] ?? 0)) * (side.backToBack ? 0.85 : 1);
   };
   const stars = clamp((teamStars(a) + teamStars(h)) / 2.2);
   const shown = [...a.stars, ...h.stars].filter(isStar);
@@ -91,8 +95,17 @@ export function scoreGame(g: GameIn): WatchGuide {
     reasons.push({ text: playing.length > 1 ? `Stars: ${names}` : `Star: ${names}`, tone: stars >= 0.45 ? "good" : "info", detail });
   }
   for (const s of shown.filter(out)) reasons.push({ text: `${s.name} is out`, tone: "bad", detail: `${s.status}. ${s.honors ?? ""}`.trim() });
-  for (const s of shown.filter((x) => x.status && !out(x)))
-    reasons.push({ text: `${s.name} is ${s.status!.toLowerCase()}`, tone: "info", term: "injuryStatus", detail: s.status });
+  const later = g.daysAway >= 2;
+  for (const s of shown.filter((x) => x.status && !out(x))) {
+    if (s.back) reasons.push({ text: `${s.name} could be back by then`, tone: "info", term: "injuryStatus", detail: `Out right now. ESPN estimates he returns around ${s.back}.` });
+    else reasons.push({ text: `${s.name} is ${s.status!.toLowerCase()}${later ? " for now" : ""}`, tone: "info", term: "injuryStatus", detail: s.status });
+  }
+  const tired = [a, h].filter((x) => x.backToBack);
+  const night = g.daysAway ? "the night before" : "last night";
+  if (tired.length) {
+    const who = tired.length === 2 ? "Both teams" : tired[0].name;
+    reasons.push({ text: `${who} played ${night}: stars may rest`, tone: "bad", term: "backToBack" });
+  }
 
   // Story (10 points): rivalry, form, a standings fight, fireworks.
   let story = 0;
@@ -101,9 +114,11 @@ export function scoreGame(g: GameIn): WatchGuide {
     reasons.push({ text: "Old rivals", tone: "good", term: "rivals" });
   }
   for (const side of [a, h]) {
+    // A streak today may be over by the weekend.
     if (side.streak >= 3) {
-      story += 2;
-      reasons.push({ text: `${side.name} have won ${side.streak} straight`, tone: "good", term: "streak" });
+      story += later ? 1 : 2;
+      const text = later ? `${side.name} have won ${side.streak} straight so far` : `${side.name} have won ${side.streak} straight`;
+      reasons.push({ text, tone: "good", term: "streak" });
     }
   }
   const settled = a.gamesPlayed >= 10 && h.gamesPlayed >= 10;
@@ -130,6 +145,6 @@ export function scoreGame(g: GameIn): WatchGuide {
   // Good news first, then the catches, then plain info.
   const order = { good: 0, bad: 1, info: 2 };
   reasons.sort((x, y) => order[x.tone] - order[y.tone]);
-  const strip = ({ ppg: _p, honorWeight: _h, ...s }: StarIn): WatchStar => s;
+  const strip = ({ ppg: _p, honorWeight: _h, back: _b, ...s }: StarIn): WatchStar => s;
   return { score, verdict, parts, reasons, stars: shown.sort((x, y) => starPower(y) - starPower(x)).map(strip), note: g.note };
 }

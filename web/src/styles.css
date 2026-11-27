@@ -11,6 +11,7 @@
   --color-out: #f0646b; /* injury: out */
   --color-doubt: #f2b84b; /* injury: day-to-day / questionable */
   --color-live: #4ade80;
+  --color-prime: #7cc7ff; /* tip-off before midnight your time */
 
   --font-display: "Big Shoulders Display", "Arial Narrow", sans-serif;
   --font-sans: "Figtree", system-ui, sans-serif;

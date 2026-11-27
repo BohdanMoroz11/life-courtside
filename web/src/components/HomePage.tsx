@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { dayLabel, go, HUB_URL, inHub, tipTime, useGames, useLeaders, useNews, useResults, useSize, useStandings, useTeam, useWatch } from "../lib";
-import { TonightAside, TonightPanel } from "./TonightPanel";
+import {
+  dayLabel, go, HUB_URL, inHub, shortDay, tipTime, useGames, useLeaders, useNews, useResults, useSchedule, useSize, useStandings, useTeam, useWatch,
+  useWatchDays,
+} from "../lib";
+import { BestPanel, TonightAside, TonightPanel, WeekPanel } from "./TonightPanel";
 import { ResultsPanel } from "./ResultsPanel";
 import { LeadersPanel, NewsPanel, StandingsPanel } from "./LeaguePanels";
 import { PlayerModal } from "./PlayerModal";
@@ -11,6 +14,7 @@ import { ErrorNote, Modal, Segmented, Spinner, Term } from "./ui";
 // Panels in priority order; the wider the window, the more of them get their own column,
 // and whatever is left shares the last column behind tabs.
 type Key = "tonight" | "results" | "standings" | "leaders" | "news";
+type View = "tonight" | "week" | "best";
 
 const COLUMNS: [number, number][] = [[1880, 5], [1500, 4], [1100, 3], [720, 2], [0, 1]];
 const WIDTHS: Record<number, string> = {
@@ -30,6 +34,11 @@ export function HomePage({ playerId, teamId }: { playerId?: string; teamId?: str
   const news = useNews();
   const [ref, { w }] = useSize<HTMLElement>();
   const [tab, setTab] = useState<Key | null>(null);
+  const [view, setView] = useState<View>("tonight");
+  const schedule = useSchedule();
+  const dates = schedule.data?.days.map((d) => d.date) ?? [];
+  // The rest of the week scores in the background once tonight's scores are in.
+  const week = useWatchDays(dates, schedule.data?.today, !!watch.data || view !== "tonight");
 
   const g = games.data;
   const tonight = new Map<string, string>();
@@ -38,12 +47,31 @@ export function HomePage({ playerId, teamId }: { playerId?: string; teamId?: str
     tonight.set(x.home.id, `Plays tonight vs ${x.away.name}, ${tipTime(x.date)}`);
   }
 
-  const panels: Record<Key, { title: string; aside?: ReactNode; body: ReactNode }> = {
+  const live = g && { date: g.date, games: g.games };
+  const views: Record<View, { aside?: ReactNode; body: ReactNode }> = {
     tonight: {
-      title: g?.upcoming ? `Next games: ${dayLabel(g.date)}` : "Tonight",
-      aside: g?.games.length ? <TonightAside games={g.games} watch={watch.data} /> : undefined,
+      aside: g?.games.length ? <span>{g.upcoming && `Next games: ${dayLabel(g.date)}. `}<TonightAside games={g.games} watch={watch.data} /></span> : undefined,
       body: <Load q={games} what="the schedule">{(d) => d.games.length ? <TonightPanel games={d.games} watch={watch.data} /> : <Empty>No NBA games in the next 10 days. It's probably the offseason.</Empty>}</Load>,
     },
+    week: {
+      aside: <span>Next 7 nights, <Term k="timeBand">your time</Term></span>,
+      body: <Load q={schedule} what="the week">{(d) => <WeekPanel schedule={d} watch={week.byDate} live={live} />}</Load>,
+    },
+    best: {
+      aside: <span>Next 7 nights by <Term k="watch">watch score</Term></span>,
+      body: <Load q={schedule} what="the week">{(d) => <BestPanel schedule={d} watch={week.byDate} live={live} pending={week.pending} />}</Load>,
+    },
+  };
+  const viewTabs = (
+    <Segmented
+      value={view}
+      onChange={setView}
+      options={[{ value: "tonight", label: g?.upcoming ? shortDay(g.date) : "Tonight" }, { value: "week", label: "Week" }, { value: "best", label: "Best picks" }]}
+    />
+  );
+
+  const panels: Record<Key, { title: string; aside?: ReactNode; body: ReactNode; tabs?: ReactNode }> = {
+    tonight: { title: "Tonight", tabs: viewTabs, ...views[view] },
     results: {
       title: "Results",
       aside: <Term k="topPerformer">Best player per team</Term>,
@@ -81,15 +109,17 @@ export function HomePage({ playerId, teamId }: { playerId?: string; teamId?: str
       </header>
       <main ref={ref} className="grid min-h-0 flex-1 gap-3 px-3 pb-3 sm:px-4" style={{ gridTemplateColumns: WIDTHS[cols] }}>
         {own.map((k) => (
-          <Panel key={k} title={panels[k].title} aside={panels[k].aside}>{panels[k].body}</Panel>
+          <Panel key={k} title={panels[k].title} aside={panels[k].aside} tabs={panels[k].tabs}>{panels[k].body}</Panel>
         ))}
         <Panel
           title={shared.length === 1 ? panels[active].title : undefined}
           aside={panels[active].aside}
           tabs={shared.length > 1 ? (
             <Segmented value={active} onChange={setTab} options={shared.map((k) => ({ value: k, label: TAB_LABEL[k] }))} />
-          ) : undefined}
+          ) : panels[active].tabs}
         >
+          {/* Panel tabs took the header, so the panel's own switch (Tonight / Week / Best picks) goes on top. */}
+          {shared.length > 1 && panels[active].tabs && <div className="mb-2 shrink-0">{panels[active].tabs}</div>}
           {panels[active].body}
         </Panel>
       </main>
@@ -99,7 +129,7 @@ export function HomePage({ playerId, teamId }: { playerId?: string; teamId?: str
   );
 }
 
-const TAB_LABEL: Record<Key, string> = { tonight: "Tonight", results: "Results", standings: "Standings", leaders: "Leaders", news: "News" };
+const TAB_LABEL: Record<Key, string> = { tonight: "Games", results: "Results", standings: "Standings", leaders: "Leaders", news: "News" };
 
 function Panel({ title, aside, tabs, children }: { title?: string; aside?: ReactNode; tabs?: ReactNode; children: ReactNode }) {
   return (

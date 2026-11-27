@@ -249,6 +249,12 @@ export interface WatchGuide {
   note?: string; // "NBA Cup - Group Play"
 }
 
+/** The next 7 nights of games (ESPN's US dates, tonight first). */
+export interface Schedule {
+  today: string; // "2026-11-27"
+  days: { date: string; games: GameCard[] }[];
+}
+
 export interface Performer {
   id: string;
   name: string;

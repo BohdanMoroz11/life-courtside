@@ -1,5 +1,6 @@
-import type { GameCard, TeamRef, WatchGuide, WatchReason, WatchStar } from "../../../shared/types";
-import { go, injuryTone, tint, tipTime, useSize } from "../lib";
+import { useState } from "react";
+import type { GameCard, Schedule, TeamRef, WatchGuide, WatchReason, WatchStar } from "../../../shared/types";
+import { BAND_LABEL, daysBetween, go, injuryTone, shortDay, timeBand, tint, tipTime, useSize, type Band } from "../lib";
 import { GLOSSARY, statusMeaning, tip } from "../glossary";
 import { Flash, Headshot, Term } from "./ui";
 
@@ -10,6 +11,7 @@ const COMPACT_H = 52;
 const GAP = 6;
 
 type Row = { game: GameCard; watch?: WatchGuide };
+type WatchByDate = Record<string, Record<string, WatchGuide> | undefined>;
 
 export function TonightPanel({ games, watch }: { games: GameCard[]; watch?: Record<string, WatchGuide> }) {
   const [ref, { h }] = useSize<HTMLDivElement>();
@@ -57,34 +59,47 @@ function sharedNote(watch?: Record<string, WatchGuide>) {
   return notes.length > 1 && notes.every((n) => n && n === notes[0]) ? notes[0] : undefined;
 }
 
-function GameCardView({ row: { game, watch }, rich, best, hideNote }: { row: Row; rich: boolean; best: boolean; hideNote: boolean }) {
+type CardProps = {
+  row: Row;
+  rich: boolean;
+  best: boolean;
+  hideNote: boolean;
+  bestText?: string;
+  day?: string; // shown above the tip-off time when the list spans several nights
+  forecast?: boolean;
+};
+
+function GameCardView({ row: { game, watch }, rich, best, hideNote, bestText = "Best pick tonight", day, forecast }: CardProps) {
   const color = verdictColor(watch?.verdict);
   const reasons = [liveReason(game), ...(watch?.reasons ?? [])].filter((r): r is WatchReason => !!r && !(hideNote && r.term === "nbaCup"));
   const done = game.state === "post";
+  const band = timeBand(game.date);
   return (
     <button
       onClick={() => go(`#/game/${game.id}`)}
-      className={`@container grid w-full grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3 overflow-hidden rounded-xl border bg-panel px-3 text-left transition-colors hover:border-mute/60 ${done ? "opacity-60" : ""}`}
+      className={`@container grid w-full grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3 overflow-hidden rounded-xl border bg-panel px-3 text-left transition-colors hover:border-mute/60 ${done ? "opacity-60" : band === "deep" ? "opacity-75" : ""}`}
       style={{
         height: rich ? RICH_H : COMPACT_H,
         borderColor: best ? color : undefined,
         backgroundImage: `linear-gradient(90deg, ${tint(game.away.color)}33, transparent 30%, transparent 70%, ${tint(game.home.color)}33)`,
+        // Before midnight your time: the games you can actually watch.
+        boxShadow: band === "early" && !done ? "inset 3px 0 0 var(--color-prime)" : undefined,
       }}
     >
-      <Score watch={watch} color={color} rich={rich} />
+      <Score watch={watch} color={color} rich={rich} forecast={forecast} />
       <div className={`flex min-w-0 flex-col ${rich ? "justify-center gap-1.5" : "justify-center"}`}>
         <div className="flex min-w-0 items-center gap-2">
           <Team team={game.away} />
           <span className="text-sm text-mute">@</span>
           <Team team={game.home} />
           <div className="ml-auto shrink-0 text-right">
-            <Status game={game} />
+            <Status game={game} day={rich ? day : undefined} />
           </div>
         </div>
         {rich && watch && (
           <>
             <div className="flex min-w-0 items-baseline gap-2 text-sm">
-              <span className="shrink-0 whitespace-nowrap font-semibold" style={{ color }}>{best ? "Best pick tonight" : watch.verdict}</span>
+              <span className="shrink-0 whitespace-nowrap font-semibold" style={{ color }}>{best ? bestText : watch.verdict}</span>
               {/* The stars row below already names the stars. */}
               <Reasons reasons={reasons.filter((r) => !/^Stars?:/.test(r.text))} lines={2} />
             </div>
@@ -95,6 +110,8 @@ function GameCardView({ row: { game, watch }, rich, best, hideNote }: { row: Row
           <div className="flex min-w-0 items-baseline gap-2 text-xs">
             {watch && <span className="shrink-0 font-semibold" style={{ color }}>{best ? "Best pick" : watch.verdict}</span>}
             <Reasons reasons={reasons.filter((r) => r.tone !== "info")} lines={1} />
+            {/* No room next to the time on narrow rows, so the night goes at the end of this line. */}
+            {day && <span className={`ml-auto shrink-0 text-[11px] ${band === "early" ? "text-prime" : "text-mute"}`}>{day}</span>}
           </div>
         )}
       </div>
@@ -102,12 +119,14 @@ function GameCardView({ row: { game, watch }, rich, best, hideNote }: { row: Row
   );
 }
 
-function Score({ watch, color, rich }: { watch?: WatchGuide; color: string; rich: boolean }) {
+function Score({ watch, color, rich, forecast }: { watch?: WatchGuide; color: string; rich: boolean; forecast?: boolean }) {
   if (!watch) return <div className="self-center text-center font-display text-3xl font-black text-line">–</div>;
   const breakdown = watch.parts.map((p) => `${p.label}: ${p.value} of ${p.max}`).join("\n");
+  const caveat = forecast ? `${GLOSSARY.forecast.body}\n\n` : "";
   return (
-    <div className="flex flex-col items-center justify-center" data-tip-title={`Watch score ${watch.score}/100`} data-tip={`${breakdown}\n\n${GLOSSARY.watch.body}`}>
-      <span className={`font-display font-black leading-none tnum ${rich ? "text-5xl" : "text-3xl"}`} style={{ color }}>{watch.score}</span>
+    <div className="flex flex-col items-center justify-center" data-tip-title={`${forecast ? "Forecast w" : "W"}atch score ${watch.score}/100`} data-tip={`${caveat}${breakdown}\n\n${GLOSSARY.watch.body}`}>
+      <span className={`font-display font-black leading-none tnum ${rich ? "text-5xl" : "text-3xl"} ${forecast ? "opacity-80" : ""}`} style={{ color }}>{watch.score}</span>
+      {forecast && <span className="mt-0.5 text-[9px] font-semibold uppercase leading-none tracking-wider text-mute">forecast</span>}
       {rich && (
         // The four parts of the score, each slot sized by its maximum.
         <div className="mt-1.5 flex h-1 w-full gap-px">
@@ -135,8 +154,16 @@ function Team({ team }: { team: TeamRef }) {
   );
 }
 
-function Status({ game }: { game: GameCard }) {
-  if (game.state === "pre") return <span className="font-display text-xl font-bold tnum">{tipTime(game.date)}</span>;
+function Status({ game, day }: { game: GameCard; day?: string }) {
+  if (game.state === "pre") {
+    const early = timeBand(game.date) === "early";
+    return (
+      <span className="flex flex-col items-end leading-tight">
+        {day && <span className={`text-[11px] ${early ? "text-prime" : "text-mute"}`}>{day}</span>}
+        <span className={`font-display text-xl font-bold tnum ${early ? "text-prime" : ""}`}>{tipTime(game.date)}</span>
+      </span>
+    );
+  }
   return (
     <span className="flex flex-col items-end leading-tight">
       <span className="font-display text-xl font-extrabold tnum">
@@ -200,5 +227,100 @@ export function TonightAside({ games, watch }: { games: GameCard[]; watch?: Reco
       Ranked by <Term k="watch">watch score</Term>{range && `. Tip-offs ${range} your time`}
       {note && <>. All <Term k="nbaCup">{note.split(" - ")[0]}</Term> games</>}
     </span>
+  );
+}
+
+// ---------- the week ahead ----------
+
+/** "Tonight", "Sat", or "Sat night" for tip-offs after midnight (still Saturday's games in US time). */
+function nightLabel(date: string, today: string, band: Band) {
+  if (date === today) return "Tonight";
+  const wd = new Date(`${date}T12:00:00`).toLocaleDateString([], { weekday: "short" });
+  return band === "early" ? wd : `${wd} night`;
+}
+
+const forecastFor = (date: string, today: string) => daysBetween(today, date) >= 3;
+
+/** Tonight's games come from the live scoreboard, so scores stay fresh. */
+const withLive = (days: Schedule["days"], live?: { date: string; games: GameCard[] }) =>
+  days.map((d) => (live && d.date === live.date ? { ...d, games: live.games } : d));
+
+/** Every night of the next week in tip-off order, split by how late it starts for you. */
+export function WeekPanel({ schedule, watch, live }: { schedule: Schedule; watch: WatchByDate; live?: { date: string; games: GameCard[] } }) {
+  const days = withLive(schedule.days, live);
+  return (
+    <div className="-mr-1 min-h-0 flex-1 overflow-y-auto pr-1">
+      {days.map((d) => {
+        const games = [...d.games].sort((a, b) => a.date.localeCompare(b.date));
+        const bands = (["early", "late", "deep"] as Band[]).map((b) => ({ band: b, games: games.filter((g) => timeBand(g.date) === b) })).filter((x) => x.games.length);
+        const early = bands.find((b) => b.band === "early")?.games.length ?? 0;
+        const w = watch[d.date];
+        const rel = d.date === schedule.today ? "Tonight" : daysBetween(schedule.today, d.date) === 1 ? "Tomorrow" : "";
+        return (
+          <section key={d.date} className="mb-3">
+            <h3 className="sticky top-0 z-10 flex items-baseline gap-2 bg-court pb-1 pt-0.5">
+              <span className="font-display text-lg font-bold leading-none tracking-wide">{shortDay(d.date)}</span>
+              {rel && <span className="text-xs text-mute">{rel}</span>}
+              <span className="ml-auto text-xs text-mute">
+                {games.length ? `${games.length} game${games.length > 1 ? "s" : ""}` : "No games"}
+                {early > 0 && <span className="text-prime">, {early} before midnight</span>}
+              </span>
+            </h3>
+            {bands.map(({ band, games }) => (
+              <div key={band}>
+                <div className={`mb-1 mt-1.5 text-[11px] font-semibold uppercase tracking-wider ${band === "early" ? "text-prime" : "text-mute"}`} {...tip("timeBand")}>
+                  {BAND_LABEL[band]}
+                </div>
+                <ul className="flex flex-col" style={{ gap: GAP }}>
+                  {games.map((g) => (
+                    <li key={g.id}>
+                      <GameCardView row={{ game: g, watch: w?.[g.id] }} rich={false} best={false} hideNote={false} forecast={forecastFor(d.date, schedule.today)} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The week's games that haven't finished, best watch score first. */
+export function BestPanel({ schedule, watch, live, pending }: { schedule: Schedule; watch: WatchByDate; live?: { date: string; games: GameCard[] }; pending: number }) {
+  const [watchable, setWatchable] = useState(false);
+  const rows = withLive(schedule.days, live)
+    .flatMap((d) => d.games.map((game) => ({ game, date: d.date, watch: watch[d.date]?.[game.id] })))
+    .filter((r) => r.game.state !== "post" && r.watch && (!watchable || timeBand(r.game.date) !== "deep"))
+    .sort((a, b) => b.watch!.score - a.watch!.score);
+  return (
+    <div className="-mr-1 min-h-0 flex-1 overflow-y-auto pr-1">
+      <div className="mb-2 flex items-center gap-3 text-xs text-mute">
+        <button
+          onClick={() => setWatchable(!watchable)}
+          aria-pressed={watchable}
+          className={`rounded-full border px-2.5 py-1 transition-colors ${watchable ? "border-prime text-prime" : "border-line hover:text-ink"}`}
+        >
+          Only before 2:00
+        </button>
+        {pending > 0 && <span>Scoring {pending} more night{pending > 1 ? "s" : ""}…</span>}
+      </div>
+      <ul className="flex flex-col" style={{ gap: GAP }}>
+        {rows.map((r, i) => (
+          <li key={r.game.id}>
+            <GameCardView
+              row={r}
+              rich={i < 3}
+              best={i === 0}
+              bestText="Best pick this week"
+              hideNote={false}
+              day={nightLabel(r.date, schedule.today, timeBand(r.game.date))}
+              forecast={forecastFor(r.date, schedule.today)}
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

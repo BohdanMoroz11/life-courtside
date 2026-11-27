@@ -31,11 +31,11 @@ Runs on a Hetzner box (CPU only, 62 GB RAM). See Deployment below. Outside the c
 
 ```
 server/
-  index.ts       Express routes: /api/games, /api/watch, /api/results, /api/standings, /api/leaders, /api/news,
+  index.ts       Express routes: /api/games, /api/watch, /api/schedule, /api/results, /api/standings, /api/leaders, /api/news,
                  /api/game/:id, /api/team/:id, /api/player/:id, /api/health
   espn.ts        ESPN URLs, fetch + in-memory TTL cache, mapLimit concurrency helper
   data.ts        Raw ESPN payloads -> shared types (games, game detail, team, player)
-  home.ts        Home page data: watch-score inputs, recent results, standings, leaders, news
+  home.ts        Home page data: watch-score inputs, the next 7 nights, recent results, standings, leaders, news
   watch.ts       Heuristic "watch score" for a game (pure function, tune freely)
   importance.ts  Heuristic ranking of a roster into star / starter / rotation / bench
 shared/types.ts  API response types
@@ -67,6 +67,7 @@ docs/data-sources.md  ESPN endpoints we use and what's in them
 - Heights and weights are converted to metric on the server (`cm()`/`kg()`); the owner isn't American. Don't show US units.
 - Coach: name from the roster, headshot from core `/seasons/{y}/coaches/{id}`, career records from core `/coaches/{id}/record/2` (regular season) and `/3` (playoffs). `experience` = completed seasons as head coach. ESPN lacks birth dates for some coaches.
 - Watch score (`watch.ts`, 0-100): close game 35 (betting spread, else ESPN's win %), team quality 30 (ESPN BPI of both teams, the weaker one counts extra), star power 25 (best available player per team + a bit for a second; "star" = honorsWeight >= 2 or 24+ PPG), story 10 (lore rivals, 3+ win streak, top-6 clash after 10 games, over/under >= 232). Every point comes with a reason string shown on the card. Star candidates are each team's ESPN `rating` and scoring leader plus everyone on the injury report (an injured star is never a leader, but his absence matters); honors and averages come from `/overview`.
+- Week ahead: `/api/schedule` lists the next 7 ESPN dates ("nights": a 01:00 tip-off for a European is still the US evening before). The browser asks `/api/watch?date=` per night in the background once tonight's scores are in. For later nights `scoreGame` gets `daysAway`: streaks count half and say "so far", day-to-day says "for now", and a player who is out today but whose ESPN `returnDate` is on or before game day counts as available ("could be back by then"). Games 3+ days out are labeled "forecast" in the UI. Back-to-backs (team also played the previous ESPN date) cut that team's star power by 15%, tonight included.
 - Results: the last 3 days with finished games (searching back up to 10 days), with AP recap, each team's best player and points per quarter.
 - TV broadcasts are deliberately not shown (US channels mean nothing to the owner).
 - Caching: scoreboard and game summary 15 s (the watch score reads summaries with a 5 min TTL) (the browser decides how often to poll: 15 s live, 30 s near tip-off, 5 min otherwise); `getJson` honors the shorter of the stored and requested TTL, team/news/leaders/BPI 30 min, salary CSV 24 h, league news 5 min, roster and player stats 6 h, last-season data 24 h. All in memory, so a restart clears it.
@@ -79,6 +80,7 @@ Direction: "broadcast tale of the tape". Dark arena base (`#0F1622`), each team 
 - Team colors: use `accent()` for text/strokes on dark (lightens the team color until it has ~3:1 contrast) and `tint()` for backgrounds.
 - **Both pages must fit the viewport with no page scroll.** This is the owner's #1 UI requirement: everything visible at a glance while watching. Detail goes into modals and tabs (team "About" modal, player modal with tabs), never into a longer page.
 - **Home layout** (`HomePage`): panels in priority order (tonight, results, standings, leaders, news). The window width decides how many get their own column (5 at >=1880px, 4, 3, 2, 1 below 720px); the rest share the last column behind tabs. Each panel measures itself (`useSize`) and picks a density: Tonight gives top-ranked games the full card (reasons + star headshots) while they fit (`RICH_H`/`COMPACT_H`); Results picks full (with quarters) / rich / compact / mini rows per day and adds older days while there's room; Standings stacks both conferences, else side by side, else an East/West toggle; Leaders shows as many categories and names as fit; News as many items as fit. Keep the height constants in sync with the markup.
+  - The games panel has three views (`Segmented` in its header, or at the top of the body when the panel shares a column): Tonight (fit-to-height, by watch score), Week (each night in tip-off order, grouped by `timeBand`) and Best picks (the week's unfinished games by score, with an "Only before 2:00" filter). Week and Best picks scroll inside the panel; the owner is fine with that there. Time bands use the browser's time zone: before midnight is highlighted (`--color-prime` bar and time), midnight to 2:00 is normal, after 2:00 is dimmed but readable.
   - **Fill the space, too.** Empty area on a big screen is wasted: as the viewport grows, show more data rather than bigger padding. Wide (≥100rem): three columns, away | matchup | home. Medium: two teams, matchup behind a header button. Narrow: tabs (away / home / matchup).
   - Roster columns appear with panel width (MIN at `@md`, salary `@xl`, GP/FG%/3P% `@2xl`, STL/BLK `@3xl`; see `GRID`/`COLS` in `TeamPanel`).
   - `TeamPanel`'s roster measures its own height (`useHeight`) and `layout()` picks a density: "rich" (stars/key players get meta, honors and the latest Rotowire note) if the whole roster fits that way, else "compact". `fit()` keeps players in importance order with fixed row heights per tier (`ROW_H`); anything left goes behind a "+N more" row that opens a modal. If you change row markup, keep `ROW_H` in sync.
