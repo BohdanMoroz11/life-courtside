@@ -125,8 +125,8 @@ The hub also shows this app in an iframe at https://apps.bohdanmoroz.com/nba, ne
 
 - The `nba-tracker` container mounts this repo's primary checkout and runs `npm run live`. Caddy reaches it at `nba-tracker:3000`. No host port is published.
 - There is no build or deploy step. Files changed in the primary checkout go live automatically, so `main` there is production.
-- Worktree changes are not live until merged into the primary checkout's `main`. If merged on GitHub, run `git pull` in the primary checkout.
-- Preview in a worktree with `npm run dev`. Don't use the primary checkout for experiments.
+- Work directly in the primary checkout: live changes on prod are the preview loop, on purpose. No worktrees.
+- "Commit" means commit and push to `main` on GitHub.
 - If dependencies change, once they're on `main` run `npm install` in the primary checkout, on the host, then `docker restart nba-tracker`.
 - If `compose.yml` changes, run `docker compose up -d` in the primary checkout.
 - Logs: `docker logs -f nba-tracker`.
